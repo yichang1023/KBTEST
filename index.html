@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>知識建構與智慧分析平台 | Knowledge Building Portal</title>
+    
+    <!-- 核心函式庫 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700&family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Noto Sans TC', 'sans-serif'], mono: ['Orbitron', 'monospace'] },
+                    colors: { kb: { dark: '#0f172a', primary: '#4f46e5', accent: '#06b6d4' } },
+                    animation: { 'pulse-slow': 'pulse 4s cubic-bezier(0.4, 0, 0.6, 1) infinite', 'fade-in': 'fadeIn 0.5s ease-out forwards' },
+                    keyframes: { fadeIn: { '0%': { opacity: '0' }, '100%': { opacity: '1' } } }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        /* 共用樣式 */
+        body { margin: 0; overflow-x: hidden; font-family: 'Noto Sans TC', sans-serif; background-color: #f1f5f9; }
+        .view-section { display: none; height: 100vh; width: 100vw; overflow-y: auto; position: relative; }
+        .view-section.active { display: block; animation: fadeIn 0.5s; }
+        
+        /* Loading Overlay */
+        #loading-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: #0f172a; z-index: 9999; display: flex; flex-direction: column;
+            justify-content: center; align-items: center; color: white; transition: opacity 0.5s;
+        }
+
+        /* View 1: Landing Page Styles */
+        #canvas-3d-bg { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: -1; opacity: 0.6; pointer-events: none; }
+        .glass-panel { background: rgba(255, 255, 255, 0.05); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37); }
+        .role-card { transition: all 0.3s; cursor: pointer; }
+        .role-card:hover { transform: translateY(-10px); background: rgba(255, 255, 255, 0.1); }
+        
+        /* View 2: Forum Canvas Styles */
+        .node-card { 
+            position: absolute; width: 280px; background: white; border-radius: 12px; 
+            box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); transition: box-shadow 0.2s; 
+            user-select: none; touch-action: none; z-index: 10;
+        }
+        .node-card:hover { z-index: 50; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); }
+        .scaffold-tag { font-size: 10px; padding: 2px 6px; border-radius: 4px; font-weight: bold; }
+        #connections-layer { pointer-events: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 0; }
+        
+        /* View 3 & 4: Analytics Styles */
+        .card { background: white; border-radius: 12px; padding: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,0.05); margin-bottom: 1rem; }
+        .ref-btn { font-size: 0.7rem; color: #64748b; background: #f8fafc; padding: 2px 8px; border-radius: 99px; cursor: pointer; border: 1px solid #cbd5e1; }
+        
+        /* Modals */
+        .modal { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 100; display: none; align-items: center; justify-content: center; backdrop-filter: blur(2px); }
+        .modal-content { background: white; border-radius: 12px; width: 90%; max-width: 600px; max-height: 85vh; overflow-y: auto; padding: 0; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1); }
+        
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+    </style>
+</head>
+<body>
+
+    <!-- Loading Screen -->
+    <div id="loading-overlay">
+        <div class="text-4xl font-mono font-bold text-cyan-400 mb-4 animate-pulse">KB PLATFORM</div>
+        <div class="text-sm text-slate-400"><i class="fas fa-circle-notch fa-spin mr-2"></i> 連接雲端資料庫...</div>
+    </div>
+
+    <!-- 全域導航 (在 Landing 頁面隱藏) -->
+    <nav id="global-nav" class="fixed top-0 left-0 w-full h-14 bg-white border-b border-slate-200 flex items-center justify-between px-4 z-50 hidden">
+        <div class="flex items-center gap-3 cursor-pointer" onclick="switchView('landing')">
+            <div class="w-8 h-8 bg-indigo-600 rounded flex items-center justify-center text-white font-bold">KB</div>
+            <span class="font-bold text-slate-800 hidden sm:block">知識建構平台</span>
+        </div>
+        <div class="flex bg-slate-100 p-1 rounded-lg">
+            <button onclick="switchView('forum')" class="px-3 py-1 text-sm rounded text-slate-600 hover:bg-white hover:shadow-sm transition" id="nav-btn-forum">論壇</button>
+            <button onclick="switchView('student')" class="px-3 py-1 text-sm rounded text-slate-600 hover:bg-white hover:shadow-sm transition" id="nav-btn-student">學生分析</button>
+            <button onclick="switchView('teacher')" class="px-3 py-1 text-sm rounded text-slate-600 hover:bg-white hover:shadow-sm transition" id="nav-btn-teacher">老師分析</button>
+        </div>
+        <div class="flex items-center gap-2">
+            <span id="current-user-name" class="text-sm font-bold text-indigo-600">訪客</span>
+            <button onclick="handleLogout()" class="text-slate-400 hover:text-red-500"><i class="fas fa-sign-out-alt"></i></button>
+        </div>
+    </nav>
+
+    <!-- ========================================== -->
+    <!-- VIEW 1: LANDING PAGE (來自 index.html) -->
+    <!-- ========================================== -->
+    <section id="view-landing" class="view-section active bg-slate-900 text-white overflow-hidden">
+        <div id="canvas-3d-bg"></div> <!-- 3D Background Container -->
+        
+        <div class="relative z-10 flex flex-col justify-center items-center h-full px-4 text-center">
+            <div class="mb-12 animate-fade-in">
+                <div class="inline-block px-4 py-1 rounded-full border border-cyan-500/30 bg-cyan-900/20 text-cyan-400 text-xs font-mono mb-4 tracking-widest">CLOUD EDITION</div>
+                <h1 class="text-4xl md:text-6xl font-bold mb-4 bg-clip-text text-transparent bg-gradient-to-r from-white via-cyan-100 to-indigo-300">知識建構協作平台</h1>
+                <p class="text-slate-300 text-lg max-w-2xl mx-auto">「知識建構不是追求答案，而是以改善想法為共同使命，讓社群思維持續朝向更深刻的理解。」</p>
+            </div>
+
+            <!-- Login / Role Selection -->
+            <div id="login-container" class="grid grid-cols-1 md:grid-cols-2 gap-6 w-full max-w-4xl">
+                <!-- Student Login -->
+                <div onclick="setRole('student')" class="role-card glass-panel rounded-2xl p-8 flex flex-col items-center border-t-4 border-t-transparent hover:border-t-cyan-400">
+                    <div class="w-20 h-20 rounded-full bg-slate-800 flex items-center justify-center mb-6 text-4xl text-cyan-400"><i class="fas fa-user-astronaut"></i></div>
+                    <h3 class="text-2xl font-bold mb-2">我是學生</h3>
+                    <p class="text-slate-400 text-sm mb-6">Student Researcher</p>
+                    <div class="w-full">
+                        <input type="text" id="input-student-name" placeholder="請輸入姓名" class="w-full bg-slate-800/50 border border-slate-600 rounded px-4 py-2 mb-3 text-white focus:border-cyan-400 outline-none">
+                        <button onclick="handleLogin('student')" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white py-3 rounded-lg font-bold transition">進入探究論壇</button>
+                    </div>
+                </div>
+
+                <!-- Teacher Login -->
+                <div onclick="setRole('teacher')" class="role-card glass-panel rounded-2xl p-8 flex flex-col items-center border-t-4 border-t-transparent hover:border-t-indigo-400">
+                    <div class="w-20 h-20 rounded-full bg-slate-800 flex items-center justify-center mb-6 text-4xl text-indigo-400"><i class="fas fa-chalkboard-user"></i></div>
+                    <h3 class="text-2xl font-bold mb-2">我是老師</h3>
+                    <p class="text-slate-400 text-sm mb-6">Teacher Facilitator</p>
+                    <div class="w-full">
+                        <input type="text" id="input-teacher-name" placeholder="請輸入姓名" class="w-full bg-slate-800/50 border border-slate-600 rounded px-4 py-2 mb-3 text-white focus:border-indigo-400 outline-none">
+                        <button onclick="handleLogin('teacher')" class="w-full bg-slate-700 hover:bg-slate-600 text-white py-3 rounded-lg font-bold transition">進入分析中樞</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ========================================== -->
+    <!-- VIEW 2: FORUM (來自 Knowledge Building Forum.html) -->
+    <!-- ========================================== -->
+    <section id="view-forum" class="view-section pt-14 bg-slate-50 relative overflow-hidden">
+        <!-- Canvas Area -->
+        <div id="forum-canvas" class="w-[3000px] h-[3000px] relative cursor-grab active:cursor-grabbing bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] bg-[length:20px_20px]">
+            <!-- Connections Layer (SVG) -->
+            <svg id="svg-connections" class="absolute top-0 left-0 w-full h-full pointer-events-none"></svg>
+            <!-- Nodes Container -->
+            <div id="nodes-container"></div>
+        </div>
+
+        <!-- Floating UI -->
+        <div class="fixed bottom-8 right-8 flex flex-col gap-4 z-40">
+            <button onclick="openComposer(null)" class="w-14 h-14 bg-indigo-600 text-white rounded-full shadow-xl flex items-center justify-center text-2xl hover:bg-indigo-700 transition transform hover:scale-110">
+                <i class="fas fa-plus"></i>
+            </button>
+        </div>
+
+        <!-- Mini Map / Instructions -->
+        <div class="fixed bottom-8 left-8 bg-white/90 backdrop-blur p-4 rounded-lg shadow-lg border border-slate-200 z-30 hidden md:block">
+            <h4 class="font-bold text-slate-700 mb-2"><i class="fas fa-compass text-indigo-500"></i> 操作指南</h4>
+            <ul class="text-xs text-slate-500 space-y-1">
+                <li><span class="font-bold">拖曳畫布</span>：按住左鍵移動</li>
+                <li><span class="font-bold">新增想法</span>：點擊右下角 + 按鈕</li>
+                <li><span class="font-bold">連結想法</span>：在詳細頁點擊「延伸」</li>
+            </ul>
+        </div>
+    </section>
+
+    <!-- ========================================== -->
+    <!-- VIEW 3: STUDENT ANALYTICS (來自 ANALYTICS-student.html) -->
+    <!-- ========================================== -->
+    <section id="view-student" class="view-section pt-14 p-4 md:p-8">
+        <div class="max-w-6xl mx-auto space-y-6">
+            <!-- 1. 知識角色卡片 -->
+            <div class="card bg-gradient-to-r from-white to-blue-50 border-blue-100 flex flex-col md:flex-row items-center gap-6">
+                <div class="text-center md:text-left">
+                    <div class="text-xs font-bold text-slate-500 uppercase mb-2">我的知識角色</div>
+                    <h2 class="text-3xl font-bold text-indigo-900 mb-1" id="st-role-title">探索者</h2>
+                    <p class="text-sm text-indigo-600">The Knowledge Explorer</p>
+                </div>
+                <div class="flex-1 grid grid-cols-2 md:grid-cols-4 gap-4 w-full">
+                    <div class="bg-white p-3 rounded-lg shadow-sm text-center border">
+                        <div class="text-xs text-slate-400">開創力</div>
+                        <div class="font-bold text-indigo-600 text-lg" id="st-score-init">--</div>
+                    </div>
+                    <div class="bg-white p-3 rounded-lg shadow-sm text-center border">
+                        <div class="text-xs text-slate-400">連結力</div>
+                        <div class="font-bold text-blue-600 text-lg" id="st-score-build">--</div>
+                    </div>
+                    <div class="bg-white p-3 rounded-lg shadow-sm text-center border">
+                        <div class="text-xs text-slate-400">整合力</div>
+                        <div class="font-bold text-purple-600 text-lg" id="st-score-synth">--</div>
+                    </div>
+                    <div class="bg-white p-3 rounded-lg shadow-sm text-center border">
+                        <div class="text-xs text-slate-400">貢獻數</div>
+                        <div class="font-bold text-slate-700 text-lg" id="st-total-notes">0</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <!-- 2. 雷達圖 -->
+                <div class="card">
+                    <div class="flex justify-between mb-4"><h3 class="font-bold text-slate-700">知識五力分析</h3></div>
+                    <div class="h-64"><canvas id="studentRadarChart"></canvas></div>
+                </div>
+                <!-- 3. AI 建議 -->
+                <div class="card border-l-4 border-indigo-500 bg-indigo-50/30">
+                    <h3 class="font-bold text-indigo-900 mb-3"><i class="fas fa-robot mr-2"></i>AI 學習導師建議</h3>
+                    <div id="st-ai-feedback" class="space-y-3 text-sm text-slate-700">
+                        <p>正在分析您的學習歷程...</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ========================================== -->
+    <!-- VIEW 4: TEACHER ANALYTICS (來自 ANALYTICS-teacher.html) -->
+    <!-- ========================================== -->
+    <section id="view-teacher" class="view-section pt-14 p-4 md:p-8">
+        <div class="max-w-7xl mx-auto space-y-6">
+            <header class="flex justify-between items-center">
+                <div><h2 class="text-2xl font-bold text-slate-800">班級分析中樞</h2><p class="text-sm text-slate-500">Overview Dashboard</p></div>
+                <div class="bg-white px-3 py-1 rounded shadow text-sm font-bold text-slate-600">Total Notes: <span id="tea-total-notes" class="text-indigo-600">0</span></div>
+            </header>
+
+            <!-- 1. 關鍵指標 -->
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div class="card border-l-4 border-green-500 py-4">
+                    <div class="text-xs text-slate-500 uppercase">社群密度 (Density)</div>
+                    <div class="text-2xl font-bold text-slate-800" id="tea-density">0.00</div>
+                </div>
+                <div class="card border-l-4 border-purple-500 py-4">
+                    <div class="text-xs text-slate-500 uppercase">知識昇華率 (Rise-Above)</div>
+                    <div class="text-2xl font-bold text-slate-800" id="tea-ra-rate">0%</div>
+                </div>
+                <div class="card border-l-4 border-blue-500 py-4">
+                    <div class="text-xs text-slate-500 uppercase">參與人數</div>
+                    <div class="text-2xl font-bold text-slate-800" id="tea-active-users">0</div>
+                </div>
+                <div class="card border-l-4 border-red-500 py-4">
+                    <div class="text-xs text-slate-500 uppercase">需引導學生</div>
+                    <div class="text-2xl font-bold text-red-500" id="tea-risk-count">0</div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <!-- 2. 社會網絡圖 (Simple Viz) -->
+                <div class="card">
+                    <h3 class="font-bold text-slate-700 mb-4">社群互動結構 (SNA)</h3>
+                    <div id="teacher-network-viz" class="h-[300px] bg-slate-50 rounded border"></div>
+                </div>
+                <!-- 3. 鷹架分佈 -->
+                <div class="card">
+                    <h3 class="font-bold text-slate-700 mb-4">思考鷹架分佈</h3>
+                    <div class="h-[300px]"><canvas id="teacherScaffoldChart"></canvas></div>
+                </div>
+            </div>
+            
+            <!-- 4. 診斷建議 -->
+            <div class="card bg-yellow-50 border border-yellow-200">
+                <h3 class="font-bold text-yellow-800 mb-2"><i class="fas fa-lightbulb mr-2"></i>教學診斷與建議</h3>
+                <div id="tea-diagnosis" class="text-sm text-yellow-900 space-y-2">分析中...</div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Modals: Composer (發文) -->
+    <div id="modal-composer" class="modal">
+        <div class="modal-content p-6">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-xl font-bold text-slate-800">貢獻想法</h3>
+                <button onclick="closeModal('modal-composer')" class="text-slate-400 hover:text-slate-600"><i class="fas fa-times text-xl"></i></button>
+            </div>
+            
+            <!-- Scaffolds -->
+            <div class="grid grid-cols-5 gap-2 mb-4">
+                <button onclick="selectScaffold('question')" class="scaffold-btn flex flex-col items-center p-2 border rounded hover:bg-blue-50" data-type="question"><i class="fas fa-question text-blue-500 mb-1"></i><span class="text-xs">提問</span></button>
+                <button onclick="selectScaffold('extend')" class="scaffold-btn flex flex-col items-center p-2 border rounded hover:bg-yellow-50" data-type="extend"><i class="fas fa-plus text-yellow-500 mb-1"></i><span class="text-xs">延伸</span></button>
+                <button onclick="selectScaffold('improve')" class="scaffold-btn flex flex-col items-center p-2 border rounded hover:bg-green-50" data-type="improve"><i class="fas fa-bolt text-green-500 mb-1"></i><span class="text-xs">改進</span></button>
+                <button onclick="selectScaffold('counter')" class="scaffold-btn flex flex-col items-center p-2 border rounded hover:bg-red-50" data-type="counter"><i class="fas fa-exclamation text-red-500 mb-1"></i><span class="text-xs">反駁</span></button>
+                <button onclick="selectScaffold('riseabove')" class="scaffold-btn flex flex-col items-center p-2 border rounded hover:bg-purple-50" data-type="riseabove"><i class="fas fa-rocket text-purple-500 mb-1"></i><span class="text-xs">昇華</span></button>
+            </div>
+            <input type="hidden" id="post-scaffold">
+            <input type="hidden" id="post-parent-id">
+
+            <input type="text" id="post-title" placeholder="標題 (核心觀點)" class="w-full border border-slate-300 rounded px-3 py-2 mb-3 outline-none focus:border-indigo-500 font-bold">
+            <textarea id="post-content" rows="5" placeholder="請詳細說明你的想法..." class="w-full border border-slate-300 rounded px-3 py-2 mb-4 outline-none focus:border-indigo-500"></textarea>
+            
+            <div class="flex justify-end">
+                <button onclick="submitNode()" class="bg-indigo-600 text-white px-6 py-2 rounded-lg font-bold hover:bg-indigo-700 transition">發佈</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase SDK & Logic -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, query, orderBy, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // 1. Configuration
+        const firebaseConfig = {
+            apiKey: "AIzaSyDPjtxtf656JHVVlj1o4cLwSylo1jDBFAc",
+            authDomain: "kb-platform-1.firebaseapp.com",
+            databaseURL: "https://kb-platform-1-default-rtdb.firebaseio.com",
+            projectId: "kb-platform-1",
+            storageBucket: "kb-platform-1.firebasestorage.app",
+            messagingSenderId: "230026226847",
+            appId: "1:230026226847:web:49e6f09ddfc3de0ef046aa"
+        };
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const APP_ID = "kb-v2-live"; // Unique ID for this deployment
+
+        // 2. Global State
+        let currentUser = null;
+        let userProfile = { name: "Guest", role: "student" };
+        let allNodes = []; // Local mirror of Cloud Data
+
+        // 3. Auth & Init
+        onAuthStateChanged(auth, (user) => {
+            if (user) {
+                currentUser = user;
+                document.getElementById('loading-overlay').style.opacity = '0';
+                setTimeout(() => document.getElementById('loading-overlay').style.display = 'none', 500);
+                
+                // Load local profile if exists
+                const saved = localStorage.getItem('kb_user_profile');
+                if (saved) {
+                    userProfile = JSON.parse(saved);
+                    updateUserUI();
+                    switchView('landing'); // Or last view
+                } else {
+                    switchView('landing');
+                }
+                
+                // Start Realtime Listener
+                initDataListener();
+            } else {
+                signInAnonymously(auth).catch(e => alert("連線失敗: " + e.message));
+            }
+        });
+
+        // 4. Data Logic (The Cloud Sync Core)
+        function initDataListener() {
+            const q = query(collection(db, 'artifacts', APP_ID, 'public', 'data', 'nodes'));
+            
+            onSnapshot(q, (snapshot) => {
+                allNodes = [];
+                snapshot.forEach(doc => {
+                    const data = doc.data();
+                    allNodes.push({ id: doc.id, ...data });
+                });
+                
+                // Refresh current view
+                const currentView = document.querySelector('.view-section.active').id;
+                if (currentView === 'view-forum') renderForum();
+                if (currentView === 'view-student') updateStudentAnalytics();
+                if (currentView === 'view-teacher') updateTeacherAnalytics();
+                
+            }, (error) => {
+                console.error("Data Sync Error:", error);
+            });
+        }
+
+        // 5. UI Actions (Exposed to Window)
+        window.setRole = (role) => {
+            userProfile.role = role;
+            // Pre-fill if exists
+        };
+
+        window.handleLogin = (role) => {
+            const inputId = role === 'student' ? 'input-student-name' : 'input-teacher-name';
+            const name = document.getElementById(inputId).value.trim();
+            if (!name) return alert("請輸入姓名");
+            
+            userProfile = { name, role, id: currentUser.uid }; // Bind to Firebase UID
+            localStorage.setItem('kb_user_profile', JSON.stringify(userProfile));
+            updateUserUI();
+            
+            // Route
+            if (role === 'student') switchView('forum');
+            else switchView('teacher');
+        };
+
+        window.handleLogout = () => {
+            localStorage.removeItem('kb_user_profile');
+            location.reload();
+        };
+
+        window.switchView = (viewId) => {
+            document.querySelectorAll('.view-section').forEach(el => el.classList.remove('active'));
+            document.getElementById(`view-${viewId}`).classList.add('active');
+            
+            // Nav visibility
+            const nav = document.getElementById('global-nav');
+            if (viewId === 'landing') nav.classList.add('hidden');
+            else nav.classList.remove('hidden');
+            
+            // Update buttons state
+            document.querySelectorAll('#global-nav button').forEach(b => b.classList.remove('bg-white', 'shadow-sm', 'text-indigo-600'));
+            const activeBtn = document.getElementById(`nav-btn-${viewId}`);
+            if (activeBtn) activeBtn.classList.add('bg-white', 'shadow-sm', 'text-indigo-600');
+
+            // Trigger renders
+            if (viewId === 'forum') renderForum();
+            if (viewId === 'student') updateStudentAnalytics();
+            if (viewId === 'teacher') updateTeacherAnalytics();
+        };
+
+        function updateUserUI() {
+            document.getElementById('current-user-name').innerText = `${userProfile.name} (${userProfile.role === 'student'?'學生':'老師'})`;
+        }
+
+        // --- FORUM LOGIC (Migrated from Knowledge Building Forum.html) ---
+        let canvasOffset = { x: 0, y: 0 };
+        let isDragging = false;
+        let startDrag = { x: 0, y: 0 };
+
+        window.renderForum = () => {
+            const container = document.getElementById('nodes-container');
+            const svg = document.getElementById('svg-connections');
+            container.innerHTML = '';
+            svg.innerHTML = ''; // Clear lines
+
+            // Draw Connections (SVG Lines)
+            let svgHtml = '';
+            allNodes.forEach(node => {
+                if (node.parentId) {
+                    const parent = allNodes.find(n => n.id === node.parentId);
+                    if (parent) {
+                        const startX = parent.x + 140; // Center width
+                        const startY = parent.y + 100; // Center height (approx)
+                        const endX = node.x + 140;
+                        const endY = node.y;
+                        
+                        // Curved Line
+                        const d = `M ${startX} ${startY} C ${startX} ${startY + 50}, ${endX} ${endY - 50}, ${endX} ${endY}`;
+                        svgHtml += `<path d="${d}" stroke="#cbd5e1" stroke-width="2" fill="none" />`;
+                    }
+                }
+            });
+            svg.innerHTML = svgHtml;
+
+            // Draw Nodes
+            allNodes.forEach(node => {
+                const el = document.createElement('div');
+                el.className = 'node-card border p-3 flex flex-col gap-2';
+                
+                // Color mapping
+                const colors = {
+                    question: 'bg-blue-100 text-blue-700 border-blue-200',
+                    extend: 'bg-yellow-100 text-yellow-700 border-yellow-200',
+                    improve: 'bg-green-100 text-green-700 border-green-200',
+                    counter: 'bg-red-100 text-red-700 border-red-200',
+                    riseabove: 'bg-purple-100 text-purple-700 border-purple-200'
+                };
+                const theme = colors[node.scaffold] || 'bg-gray-100';
+                
+                el.style.left = `${node.x}px`;
+                el.style.top = `${node.y}px`;
+                
+                el.innerHTML = `
+                    <div class="flex justify-between items-start">
+                        <span class="scaffold-tag ${theme}">${node.scaffold.toUpperCase()}</span>
+                        <div class="flex gap-1">
+                            <button onclick="openComposer('${node.id}')" class="text-xs text-slate-400 hover:text-indigo-600"><i class="fas fa-reply"></i></button>
+                        </div>
+                    </div>
+                    <h4 class="font-bold text-sm text-slate-800 leading-tight">${node.title}</h4>
+                    <p class="text-xs text-slate-600 line-clamp-2">${node.content}</p>
+                    <div class="text-[10px] text-slate-400 mt-auto pt-2 border-t flex justify-between">
+                        <span>${node.authorName}</span>
+                        <span>${new Date(node.timestamp?.seconds * 1000 || Date.now()).toLocaleDateString()}</span>
+                    </div>
+                `;
+                container.appendChild(el);
+            });
+        };
+
+        // Forum Interactions
+        window.openComposer = (parentId) => {
+            document.getElementById('post-parent-id').value = parentId || '';
+            document.getElementById('post-title').value = '';
+            document.getElementById('post-content').value = '';
+            // Reset scaffolding buttons
+            document.querySelectorAll('.scaffold-btn').forEach(b => b.classList.remove('ring-2', 'ring-offset-1', 'ring-indigo-500'));
+            document.getElementById('modal-composer').style.display = 'flex';
+        };
+
+        window.closeModal = (id) => document.getElementById(id).style.display = 'none';
+
+        window.selectScaffold = (type) => {
+            document.getElementById('post-scaffold').value = type;
+            document.querySelectorAll('.scaffold-btn').forEach(b => {
+                if (b.dataset.type === type) b.classList.add('ring-2', 'ring-offset-1', 'ring-indigo-500');
+                else b.classList.remove('ring-2', 'ring-offset-1', 'ring-indigo-500');
+            });
+        };
+
+        window.submitNode = async () => {
+            const scaffold = document.getElementById('post-scaffold').value;
+            const title = document.getElementById('post-title').value;
+            const content = document.getElementById('post-content').value;
+            const parentId = document.getElementById('post-parent-id').value;
+
+            if (!scaffold || !title || !content) return alert("請完整填寫");
+
+            // Calculate Position
+            let x = 100 + Math.random() * 50;
+            let y = 100 + Math.random() * 50;
+            
+            if (parentId) {
+                const parent = allNodes.find(n => n.id === parentId);
+                if (parent) {
+                    x = parent.x + (Math.random() * 100 - 50);
+                    y = parent.y + 200 + (Math.random() * 50);
+                }
+            } else {
+                // New thread center
+                x = 1500 - 140; // Center of 3000px canvas roughly
+                y = 1500 - 100;
+            }
+
+            try {
+                await addDoc(collection(db, 'artifacts', APP_ID, 'public', 'data', 'nodes'), {
+                    title, content, scaffold, parentId,
+                    x, y,
+                    authorName: userProfile.name,
+                    authorId: currentUser.uid,
+                    timestamp: serverTimestamp()
+                });
+                closeModal('modal-composer');
+            } catch (e) {
+                console.error(e);
+                alert("發佈失敗");
+            }
+        };
+
+        // Canvas Dragging
+        const forumCanvas = document.getElementById('forum-canvas');
+        forumCanvas.addEventListener('mousedown', e => {
+            if (e.target.closest('.node-card')) return; // Don't drag if clicking node
+            isDragging = true;
+            startDrag = { x: e.clientX - canvasOffset.x, y: e.clientY - canvasOffset.y };
+            forumCanvas.style.cursor = 'grabbing';
+        });
+        window.addEventListener('mousemove', e => {
+            if (!isDragging) return;
+            canvasOffset.x = e.clientX - startDrag.x;
+            canvasOffset.y = e.clientY - startDrag.y;
+            forumCanvas.style.transform = `translate(${canvasOffset.x}px, ${canvasOffset.y}px)`;
+        });
+        window.addEventListener('mouseup', () => {
+            isDragging = false;
+            forumCanvas.style.cursor = 'grab';
+        });
+
+        // --- ANALYTICS LOGIC (Migrated from Analytics files) ---
+        
+        // Helper: Get counts
+        function getMetrics(nodes) {
+            const counts = { question:0, extend:0, improve:0, counter:0, riseabove:0 };
+            nodes.forEach(n => { if (counts[n.scaffold] !== undefined) counts[n.scaffold]++; });
+            return counts;
+        }
+
+        window.updateStudentAnalytics = () => {
+            // Filter my notes
+            const myNodes = allNodes.filter(n => n.authorId === currentUser.uid);
+            const stats = getMetrics(myNodes);
+            
+            // Update Title
+            const total = myNodes.length;
+            let roleTitle = "探索者";
+            if (stats.riseabove > 1) roleTitle = "整合者";
+            else if (stats.improve > 2) roleTitle = "深化者";
+            else if (stats.extend > 5) roleTitle = "連結者";
+            
+            document.getElementById('st-role-title').innerText = roleTitle;
+            document.getElementById('st-total-notes').innerText = total;
+            
+            // Mock scores based on real counts
+            document.getElementById('st-score-init').innerText = Math.min((stats.question * 10) + 20, 95) + '%';
+            document.getElementById('st-score-build').innerText = Math.min((stats.extend * 10) + 20, 95) + '%';
+            document.getElementById('st-score-synth').innerText = Math.min((stats.riseabove * 30) + 10, 95) + '%';
+
+            // Chart
+            const ctx = document.getElementById('studentRadarChart').getContext('2d');
+            if (window.stChart) window.stChart.destroy();
+            window.stChart = new Chart(ctx, {
+                type: 'radar',
+                data: {
+                    labels: ['提問', '延伸', '改進', '反駁', '整合'],
+                    datasets: [{
+                        label: '我的貢獻',
+                        data: [stats.question, stats.extend, stats.improve, stats.counter, stats.riseabove],
+                        backgroundColor: 'rgba(79, 70, 229, 0.2)',
+                        borderColor: '#4f46e5',
+                        borderWidth: 2
+                    }]
+                },
+                options: { scales: { r: { suggestedMin: 0, suggestedMax: 5 } } }
+            });
+
+            // AI Feedback
+            let advice = "";
+            if (total === 0) advice = "還沒有發言喔！試著點擊論壇右下角的「+」號，提出第一個問題吧。";
+            else if (stats.riseabove === 0) advice = "你已經參與了不少討論。下一步，試試看能不能將大家的想法「整合」成一個結論？";
+            else advice = "太棒了！你已經展現了高階的整合能力。繼續保持，並嘗試挑戰更困難的問題。";
+            document.getElementById('st-ai-feedback').innerHTML = `<p>${advice}</p>`;
+        };
+
+        window.updateTeacherAnalytics = () => {
+            const total = allNodes.length;
+            const stats = getMetrics(allNodes);
+            const links = allNodes.filter(n => n.parentId).length;
+            const density = total > 0 ? (links / total).toFixed(2) : 0;
+            const raRate = total > 0 ? Math.round((stats.riseabove / total) * 100) : 0;
+            
+            // Unique users
+            const users = new Set(allNodes.map(n => n.authorId));
+            
+            document.getElementById('tea-total-notes').innerText = total;
+            document.getElementById('tea-density').innerText = density;
+            document.getElementById('tea-ra-rate').innerText = raRate + '%';
+            document.getElementById('tea-active-users').innerText = users.size;
+
+            // Simple Diagnosis
+            let diag = "分析中...";
+            if (density < 0.3) diag = "社群互動較為鬆散，建議鼓勵學生多使用「延伸」功能回應彼此。";
+            else if (raRate < 5) diag = "討論熱烈但深度不足，請引導學生進行觀點的收斂與整合。";
+            else diag = "班級運作良好，知識建構正在發生！";
+            document.getElementById('tea-diagnosis').innerText = diag;
+
+            // Chart
+            const ctx = document.getElementById('teacherScaffoldChart').getContext('2d');
+            if (window.teaChart) window.teaChart.destroy();
+            window.teaChart = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: ['提問', '延伸', '改進', '反駁', '整合'],
+                    datasets: [{
+                        data: Object.values(stats),
+                        backgroundColor: ['#dbeafe', '#fef9c3', '#dcfce7', '#fee2e2', '#f3e8ff']
+                    }]
+                }
+            });
+            
+            // Simple Network Viz using Vis.js
+            const container = document.getElementById('teacher-network-viz');
+            const nodesSet = new Set();
+            const edges = [];
+            
+            allNodes.forEach(n => {
+                nodesSet.add(n.authorName);
+                if (n.parentId) {
+                    const p = allNodes.find(x => x.id === n.parentId);
+                    if (p && p.authorName !== n.authorName) {
+                        edges.push({ from: n.authorName, to: p.authorName });
+                    }
+                }
+            });
+            
+            const nodesData = Array.from(nodesSet).map((name, i) => ({ id: name, label: name, shape: 'dot', color: '#6366f1' }));
+            const data = { nodes: new vis.DataSet(nodesData), edges: new vis.DataSet(edges) };
+            if (window.networkViz) window.networkViz.destroy();
+            window.networkViz = new vis.Network(container, data, { physics: { stabilization: false } });
+        };
+
+        // --- 3D Background Logic (Landing Page) ---
+        const init3D = () => {
+            const container = document.getElementById('canvas-3d-bg');
+            const scene = new THREE.Scene();
+            const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            const renderer = new THREE.WebGLRenderer({ alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            container.appendChild(renderer.domElement);
+
+            const geometry = new THREE.TorusKnotGeometry(10, 3, 100, 16);
+            const material = new THREE.MeshBasicMaterial({ color: 0x4f46e5, wireframe: true, transparent: true, opacity: 0.1 });
+            const torus = new THREE.Mesh(geometry, material);
+            scene.add(torus);
+            camera.position.z = 30;
+
+            function animate() {
+                requestAnimationFrame(animate);
+                torus.rotation.x += 0.001;
+                torus.rotation.y += 0.002;
+                renderer.render(scene, camera);
+            }
+            animate();
+            
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        };
+        init3D();
+
+    </script>
+</body>
+</html>
